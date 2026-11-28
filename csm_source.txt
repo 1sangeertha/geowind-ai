@@ -1,0 +1,739 @@
+======================================================================
+bos_csm
+======================================================================
+class bos_csm(object):
+    def __init__(self):
+        # Outputs
+        # bos_breakdown = VarTree(BOSVarTree(), iotype='out', desc='BOS cost breakdown')
+        # bos_costs = Float(iotype='out', desc='Overall wind plant balance of station/system costs up to point of comissioning')
+        self.bos_costs = 0.0  # *= self.multiplier  # TODO: add to gradients
+        self.bos_breakdown_development_costs = 0.0  # engPermits_costs * self.turbine_number
+        self.bos_breakdown_preparation_and_staging_costs = (
+            0.0  # (roadsCivil_costs + portStaging_costs) * self.turbine_number
+        )
+        self.bos_breakdown_transportation_costs = 0.0  # (transportation_costs * self.turbine_number)
+        self.bos_breakdown_foundation_and_substructure_costs = 0.0  # foundation_cost * self.turbine_number
+        self.bos_breakdown_electrical_costs = 0.0  # electrical_costs * self.turbine_number
+        self.bos_breakdown_assembly_and_installation_costs = 0.0  # installation_costs * self.turbine_number
+        self.bos_breakdown_soft_costs = 0.0  # 0.0
+        self.bos_breakdown_other_costs = 0.0  # (pai_costs + scour_costs + suretyBond) * self.turbine_number
+
+    def compute(
+        self,
+        machine_rating,
+        rotor_diameter,
+        hub_height,
+        RNA_mass,
+        turbine_cost,
+        turbine_number=100,
+        sea_depth=20.0,
+        year=2009,
+        month=12,
+        multiplier=1.0,
+    ):
+        # for coding ease
+        # Default Variables
+        self.machine_rating = machine_rating  # Float(iotype='in', units='kW', desc='turbine machine rating')
+        self.rotor_diameter = rotor_diameter  # Float(iotype='in', units='m', desc='rotor diameter')
+        self.hub_height = hub_height  # Float(iotype='in', units='m', desc='hub height')
+        self.RNA_mass = RNA_mass  # Float(iotype='in', units='kg', desc='Rotor Nacelle Assembly mass')
+        self.turbine_cost = turbine_cost  # Float(iotype='in', units='USD', desc='Single Turbine Capital _costs')
+
+        # Parameters
+        self.turbine_number = turbine_number  # Int(iotype='in', desc='number of turbines in project')
+        self.sea_depth = (
+            sea_depth  # Float(20.0, units = 'm', iotype = 'in', desc = 'sea depth for offshore wind plant')
+        )
+        self.year = year  # Int(2009, iotype='in', desc='year for project start')
+        self.month = month  # Int(12, iotype = 'in', desc= 'month for project start')
+        self.multiplier = multiplier  # Float(1.0, iotype='in')
+
+        lPrmtsCostCoeff1 = 9.94e-04
+        lPrmtsCostCoeff2 = 20.31
+        oPrmtsCostFactor = 37.0  # $/kW (2003)
+        scourCostFactor = 55.0  # $/kW (2003)
+        ptstgCostFactor = 20.0  # $/kW (2003)
+        ossElCostFactor = 260.0  # $/kW (2003) shallow
+        ostElCostFactor = 290.0  # $/kW (2003) transitional
+        ostSTransFactor = 25.0  # $/kW (2003)
+        ostTTransFactor = 77.0  # $/kW (2003)
+        osInstallFactor = 100.0  # $/kW (2003) shallow & trans
+        suppInstallFactor = 330.0  # $/kW (2003) trans additional
+        paiCost = 60000.0  # per turbine
+
+        suretyBRate = 0.03  # 3% of ICC
+        suretyBond = 0.0
+
+        # set variables
+        if self.sea_depth == 0:  # type of plant # 1: Land, 2: < 30m, 3: < 60m, 4: >= 60m
+            iDepth = 1
+        elif self.sea_depth < 30:
+            iDepth = 2
+        elif self.sea_depth < 60:
+            iDepth = 3
+        else:
+            iDepth = 4
+
+        # initialize self.ppi index calculator
+        if iDepth == 1:
+            ref_yr = 2002
+            ref_mon = 9
+        else:
+            ref_yr = 2003
+            ref_mon = 9
+        ppi.ref_yr = ref_yr
+        ppi.ref_mon = ref_mon
+        ppi.curr_yr = self.year
+        ppi.curr_mon = self.month
+
+        self.d_foundation_d_diameter = 0.0
+        self.d_foundation_d_hheight = 0.0
+        self.d_foundation_d_rating = 0.0
+        # foundation costs
+        if iDepth == 1:  # land
+            fcCoeff = 303.23
+            fcExp = 0.4037
+            SweptArea = (self.rotor_diameter * 0.5) ** 2.0 * np.pi
+            foundation_cost = fcCoeff * (self.hub_height * SweptArea) ** fcExp
+            fndnCostEscalator = ppi.compute("IPPI_FND")
+            self.d_foundation_d_diameter = (
+                fndnCostEscalator
+                * fcCoeff
+                * fcExp
+                * ((self.hub_height * (2.0 * 0.5 * (self.rotor_diameter * 0.5) * np.pi)) ** (fcExp - 1))
+                * self.hub_height
+            )
+            self.d_foundation_d_hheight = (
+                fndnCostEscalator * fcCoeff * fcExp * ((self.hub_height * SweptArea) ** (fcExp - 1)) * SweptArea
+            )
+        elif iDepth == 2:
+            sscf = 300.0  # $/kW
+            foundation_cost = sscf * self.machine_rating
+            fndnCostEscalator = ppi.compute("IPPI_MPF")
+            self.d_foundation_d_rating = fndnCostEscalator * sscf
+        elif iDepth == 3:
+            sscf = 450.0  # $/kW
+            foundation_cost = sscf * self.machine_rating
+            fndnCostEscalator = ppi.compute("IPPI_OAI")
+            self.d_foundation_d_rating = fndnCostEscalator * sscf
+        elif iDepth == 4:
+            foundation_cost = 0.0
+            fndnCostEscalator = 1.0
+
+        foundation_cost *= fndnCostEscalator
+
+        # cost calculations
+        tpC1 = 0.00001581
+        tpC2 = -0.0375
+        tpInt = 54.7
+        tFact = tpC1 * self.machine_rating * self.machine_rating + tpC2 * self.machine_rating + tpInt
+
+        roadsCivil_costs = 0.0
+        portStaging_costs = 0.0
+        pai_costs = 0.0
+        scour_costs = 0.0
+        self.d_assembly_d_diameter = 0.0
+        self.d_assembly_d_hheight = 0.0
+        self.d_development_d_rating = 0.0
+        self.d_preparation_d_rating = 0.0
+        self.d_transport_d_rating = 0.0
+        self.d_electrical_d_rating = 0.0
+        self.d_assembly_d_rating = 0.0
+        self.d_other_d_rating = 0.0
+        if iDepth == 1:
+            engPermits_costs = (lPrmtsCostCoeff1 * self.machine_rating * self.machine_rating) + (
+                lPrmtsCostCoeff2 * self.machine_rating
+            )
+            ppi.ref_mon = 3
+            engPermits_costs *= ppi.compute("IPPI_LPM")
+            self.d_development_d_rating = ppi.compute("IPPI_LPM") * (
+                2.0 * lPrmtsCostCoeff1 * self.machine_rating + lPrmtsCostCoeff2
+            )
+            ppi.ref_mon = 9
+
+            elC1 = 3.49e-06
+            elC2 = -0.0221
+            elInt = 109.7
+            eFact = elC1 * self.machine_rating * self.machine_rating + elC2 * self.machine_rating + elInt
+            electrical_costs = self.machine_rating * eFact * ppi.compute("IPPI_LEL")
+            self.d_electrical_d_rating = ppi.compute("IPPI_LEL") * (
+                3.0 * elC1 * self.machine_rating**2.0 + 2.0 * elC2 * self.machine_rating + elInt
+            )
+
+            rcC1 = 2.17e-06
+            rcC2 = -0.0145
+            rcInt = 69.54
+            rFact = rcC1 * self.machine_rating * self.machine_rating + rcC2 * self.machine_rating + rcInt
+            roadsCivil_costs = self.machine_rating * rFact * ppi.compute("IPPI_RDC")
+            self.d_preparation_d_rating = ppi.compute("IPPI_RDC") * (
+                3.0 * rcC1 * self.machine_rating**2.0 + 2.0 * rcC2 * self.machine_rating + rcInt
+            )
+
+            iCoeff = 1.965
+            iExp = 1.1736
+            installation_costs = iCoeff * ((self.hub_height * self.rotor_diameter) ** iExp) * ppi.compute("IPPI_LAI")
+            self.d_assembly_d_diameter = (
+                iCoeff
+                * ((self.hub_height * self.rotor_diameter) ** (iExp - 1))
+                * self.hub_height
+                * ppi.compute("IPPI_LAI")
+            )
+            self.d_assembly_d_hheight = (
+                iCoeff
+                * ((self.hub_height * self.rotor_diameter) ** (iExp - 1))
+                * self.rotor_diameter
+                * ppi.compute("IPPI_LAI")
+            )
+
+            transportation_costs = self.machine_rating * tFact * ppi.compute("IPPI_TPT")
+            self.d_transport_d_rating = ppi.compute("IPPI_TPT") * (
+                tpC1 * 3.0 * self.machine_rating**2.0 + tpC2 * 2.0 * self.machine_rating + tpInt
+            )
+
+        elif iDepth == 2:  # offshore shallow
+            ppi.ref_yr = 2003
+            pai_costs = paiCost * ppi.compute("IPPI_PAE")
+            portStaging_costs = ptstgCostFactor * self.machine_rating * ppi.compute("IPPI_STP")  # 1.415538133
+            self.d_preparation_d_rating = ptstgCostFactor * ppi.compute("IPPI_STP")
+            engPermits_costs = oPrmtsCostFactor * self.machine_rating * ppi.compute("IPPI_OPM")
+            self.d_development_d_rating = oPrmtsCostFactor * ppi.compute("IPPI_OPM")
+            scour_costs = scourCostFactor * self.machine_rating * ppi.compute("IPPI_STP")  # 1.415538133#
+            self.d_other_d_rating = scourCostFactor * ppi.compute("IPPI_STP")
+            installation_costs = osInstallFactor * self.machine_rating * ppi.compute("IPPI_OAI")
+            self.d_assembly_d_rating = osInstallFactor * ppi.compute("IPPI_OAI")
+            electrical_costs = ossElCostFactor * self.machine_rating * ppi.compute("IPPI_OEL")
+            self.d_electrical_d_rating = ossElCostFactor * ppi.compute("IPPI_OEL")
+            ppi.ref_yr = 2002
+            transportation_costs = self.machine_rating * tFact * ppi.compute("IPPI_TPT")
+            self.d_transport_d_rating = ppi.compute("IPPI_TPT") * (
+                tpC1 * 3.0 * self.machine_rating**2.0 + tpC2 * 2.0 * self.machine_rating + tpInt
+            )
+            ppi.ref_yr = 2003
+
+        elif iDepth == 3:  # offshore transitional depth
+            ppi.ref_yr = 2003
+            turbInstall = osInstallFactor * self.machine_rating * ppi.compute("IPPI_OAI")
+            supportInstall = suppInstallFactor * self.machine_rating * ppi.compute("IPPI_OAI")
+            installation_costs = turbInstall + supportInstall
+            self.d_assembly_d_rating = (osInstallFactor + suppInstallFactor) * ppi.compute("IPPI_OAI")
+            pai_costs = paiCost * ppi.compute("IPPI_PAE")
+            electrical_costs = ostElCostFactor * self.machine_rating * ppi.compute("IPPI_OEL")
+            self.d_electrical_d_rating = ossElCostFactor * ppi.compute("IPPI_OEL")
+            portStaging_costs = ptstgCostFactor * self.machine_rating * ppi.compute("IPPI_STP")
+            self.d_preparation_d_rating = ptstgCostFactor * ppi.compute("IPPI_STP")
+            engPermits_costs = oPrmtsCostFactor * self.machine_rating * ppi.compute("IPPI_OPM")
+            self.d_development_d_rating = oPrmtsCostFactor * ppi.compute("IPPI_OPM")
+            scour_costs = scourCostFactor * self.machine_rating * ppi.compute("IPPI_STP")
+            self.d_other_d_rating = scourCostFactor * ppi.compute("IPPI_STP")
+            ppi.ref_yr = 2002
+            turbTrans = ostTTransFactor * self.machine_rating * ppi.compute("IPPI_TPT")
+            self.d_transport_d_rating = ostTTransFactor * ppi.compute("IPPI_TPT")
+            ppi.ref_yr = 2003
+            supportTrans = ostSTransFactor * self.machine_rating * ppi.compute("IPPI_OAI")
+            transportation_costs = turbTrans + supportTrans
+            self.d_transport_d_rating += ostSTransFactor * ppi.compute("IPPI_OAI")
+
+        elif iDepth == 4:  # offshore deep
+            print("\ncsmBOS: Add costCat 4 code\n\n")
+
+        bos_costs = (
+            foundation_cost
+            + transportation_costs
+            + roadsCivil_costs
+            + portStaging_costs
+            + installation_costs
+            + electrical_costs
+            + engPermits_costs
+            + pai_costs
+            + scour_costs
+        )
+
+        self.d_other_d_tcc = 0.0
+        if self.sea_depth > 0.0:
+            suretyBond = suretyBRate * (self.turbine_cost + bos_costs)
+            self.d_other_d_tcc = suretyBRate
+            d_surety_d_rating = suretyBRate * (
+                self.d_development_d_rating
+                + self.d_preparation_d_rating
+                + self.d_transport_d_rating
+                + self.d_foundation_d_rating
+                + self.d_electrical_d_rating
+                + self.d_assembly_d_rating
+                + self.d_other_d_rating
+            )
+            self.d_other_d_rating += d_surety_d_rating
+        else:
+            suretyBond = 0.0
+
+        self.bos_costs = self.turbine_number * (bos_costs + suretyBond)
+        self.bos_costs *= self.multiplier  # TODO: add to gradients
+
+        self.bos_breakdown_development_costs = engPermits_costs * self.turbine_number
+        self.bos_breakdown_preparation_and_staging_costs = (roadsCivil_costs + portStaging_costs) * self.turbine_number
+        self.bos_breakdown_transportation_costs = transportation_costs * self.turbine_number
+        self.bos_breakdown_foundation_and_substructure_costs = foundation_cost * self.turbine_number
+        self.bos_breakdown_electrical_costs = electrical_costs * self.turbine_number
+        self.bos_breakdown_assembly_and_installation_costs = installation_costs * self.turbine_number
+        self.bos_breakdown_soft_costs = 0.0
+        self.bos_breakdown_other_costs = (pai_costs + scour_costs + suretyBond) * self.turbine_number
+
+        # derivatives
+        self.d_development_d_rating *= self.turbine_number
+        self.d_preparation_d_rating *= self.turbine_number
+        self.d_transport_d_rating *= self.turbine_number
+        self.d_foundation_d_rating *= self.turbine_number
+        self.d_electrical_d_rating *= self.turbine_number
+        self.d_assembly_d_rating *= self.turbine_number
+        self.d_soft_d_rating = 0.0
+        self.d_other_d_rating *= self.turbine_number
+        self.d_cost_d_rating = (
+            self.d_development_d_rating
+            + self.d_preparation_d_rating
+            + self.d_transport_d_rating
+            + self.d_foundation_d_rating
+            + self.d_electrical_d_rating
+            + self.d_assembly_d_rating
+            + self.d_soft_d_rating
+            + self.d_other_d_rating
+        )
+
+        self.d_development_d_diameter = 0.0
+        self.d_preparation_d_diameter = 0.0
+        self.d_transport_d_diameter = 0.0
+        # self.d_foundation_d_diameter
+        self.d_electrical_d_diameter = 0.0
+        # self.d_assembly_d_diameter
+        self.d_soft_d_diameter = 0.0
+        self.d_other_d_diameter = 0.0
+        self.d_cost_d_diameter = (
+            self.d_development_d_diameter
+            + self.d_preparation_d_diameter
+            + self.d_transport_d_diameter
+            + self.d_foundation_d_diameter
+            + self.d_electrical_d_diameter
+            + self.d_assembly_d_diameter
+            + self.d_soft_d_diameter
+            + self.d_other_d_diameter
+        )
+
+        self.d_development_d_tcc = 0.0
+        self.d_preparation_d_tcc = 0.0
+        self.d_transport_d_tcc = 0.0
+        self.d_foundation_d_tcc = 0.0
+        self.d_electrical_d_tcc = 0.0
+        self.d_assembly_d_tcc = 0.0
+        self.d_soft_d_tcc = 0.0
+        self.d_other_d_tcc *= self.turbine_number
+        self.d_cost_d_tcc = (
+            self.d_development_d_tcc
+            + self.d_preparation_d_tcc
+            + self.d_transport_d_tcc
+            + self.d_foundation_d_tcc
+            + self.d_electrical_d_tcc
+            + self.d_assembly_d_tcc
+            + self.d_soft_d_tcc
+            + self.d_other_d_tcc
+        )
+
+        self.d_development_d_hheight = 0.0
+        self.d_preparation_d_hheight = 0.0
+        self.d_transport_d_hheight = 0.0
+        # self.d_foundation_d_hheight
+        self.d_electrical_d_hheight = 0.0
+        # self.d_assembly_d_hheight
+        self.d_soft_d_hheight = 0.0
+        self.d_other_d_hheight = 0.0
+        self.d_cost_d_hheight = (
+            self.d_development_d_hheight
+            + self.d_preparation_d_hheight
+            + self.d_transport_d_hheight
+            + self.d_foundation_d_hheight
+            + self.d_electrical_d_hheight
+            + self.d_assembly_d_hheight
+            + self.d_soft_d_hheight
+            + self.d_other_d_hheight
+        )
+
+        self.d_development_d_rna = 0.0
+        self.d_preparation_d_rna = 0.0
+        self.d_transport_d_rna = 0.0
+        self.d_foundation_d_rna = 0.0
+        self.d_electrical_d_rna = 0.0
+        self.d_assembly_d_rna = 0.0
+        self.d_soft_d_rna = 0.0
+        self.d_other_d_rna = 0.0
+        self.d_cost_d_rna = (
+            self.d_development_d_rna
+            + self.d_preparation_d_rna
+            + self.d_transport_d_rna
+            + self.d_foundation_d_rna
+            + self.d_electrical_d_rna
+            + self.d_assembly_d_rna
+            + self.d_soft_d_rna
+            + self.d_other_d_rna
+        )
+
+    def list_deriv_vars(self):
+        inputs = ["machine_rating", "rotor_diameter", "turbine_cost", "hub_height", "RNA_mass"]
+        outputs = [
+            "bos_breakdown.development_costs",
+            "bos_breakdown.preparation_and_staging_costs",
+            "bos_breakdown.transportation_costs",
+            "bos_breakdown.foundation_and_substructure_costs",
+            "bos_breakdown.electrical_costs",
+            "bos_breakdown.assembly_and_installation_costs",
+            "bos_breakdown.soft_costs",
+            "bos_breakdown.other_costs",
+            "bos_costs",
+        ]
+
+        return inputs, outputs
+
+    def provideJ(self):
+        self.J = np.array(
+            [
+                [
+                    self.d_development_d_rating,
+                    self.d_development_d_diameter,
+                    self.d_development_d_tcc,
+                    self.d_development_d_hheight,
+                    self.d_development_d_rna,
+                ],
+                [
+                    self.d_preparation_d_rating,
+                    self.d_preparation_d_diameter,
+                    self.d_preparation_d_tcc,
+                    self.d_preparation_d_hheight,
+                    self.d_preparation_d_rna,
+                ],
+                [
+                    self.d_transport_d_rating,
+                    self.d_transport_d_diameter,
+                    self.d_transport_d_tcc,
+                    self.d_transport_d_hheight,
+                    self.d_transport_d_rna,
+                ],
+                [
+                    self.d_foundation_d_rating,
+                    self.d_foundation_d_diameter,
+                    self.d_foundation_d_tcc,
+                    self.d_foundation_d_hheight,
+                    self.d_foundation_d_rna,
+                ],
+                [
+                    self.d_electrical_d_rating,
+                    self.d_electrical_d_diameter,
+                    self.d_electrical_d_tcc,
+                    self.d_electrical_d_hheight,
+                    self.d_electrical_d_rna,
+                ],
+                [
+                    self.d_assembly_d_rating,
+                    self.d_assembly_d_diameter,
+                    self.d_assembly_d_tcc,
+                    self.d_assembly_d_hheight,
+                    self.d_assembly_d_rna,
+                ],
+                [
+                    self.d_soft_d_rating,
+                    self.d_soft_d_diameter,
+                    self.d_soft_d_tcc,
+                    self.d_soft_d_hheight,
+                    self.d_soft_d_rna,
+                ],
+                [
+                    self.d_other_d_rating,
+                    self.d_other_d_diameter,
+                    self.d_other_d_tcc,
+                    self.d_other_d_hheight,
+                    self.d_other_d_rna,
+                ],
+                [
+                    self.d_cost_d_rating,
+                    self.d_cost_d_diameter,
+                    self.d_cost_d_tcc,
+                    self.d_cost_d_hheight,
+                    self.d_cost_d_rna,
+                ],
+            ]
+        )
+
+        return self.J
+
+
+======================================================================
+opex_csm
+======================================================================
+class opex_csm(object):
+    def __init__(self):
+        # variables
+
+        # Outputs
+        self.avg_annual_opex = 0.0
+
+        # self.opex_breakdown = VarTree(OPEXVarTree(),iotype='out')
+        self.opex_breakdown_preventative_opex = 0.0
+        self.opex_breakdown_corrective_opex = 0.0
+        self.opex_breakdown_lease_opex = 0.0
+        self.opex_breakdown_other_opex = 0.0
+
+    def compute(self, sea_depth, year, month, turbine_number, machine_rating, net_aep):
+        # initialize variables
+        if sea_depth == 0:
+            offshore = False
+        else:
+            offshore = True
+        ppi.curr_yr = year
+        ppi.curr_mon = month
+
+        # O&M
+        offshoreCostFactor = 0.0200  # $/kwH
+        landCostFactor = 0.0070  # $/kwH
+        if not offshore:  # kld - place for an error check - iShore should be in 1:4
+            cost = net_aep * landCostFactor
+            costEscalator = ppi.compute("IPPI_LOM")
+        else:
+            cost = net_aep * offshoreCostFactor
+            ppi.ref_yr = 2003
+            costEscalator = ppi.compute("IPPI_OOM")
+            ppi.ref_yr = 2002
+
+        self.opex_breakdown_preventative_opex = cost * costEscalator  # in $/year
+
+        # LRC
+        if not offshore:
+            lrcCF = 10.70  # land based
+            costlrcEscFactor = ppi.compute("IPPI_LLR")
+        else:  # TODO: transition and deep water options if applicable
+            lrcCF = 17.00  # offshore
+            ppi.ref_yr = 2003
+            costlrcEscFactor = ppi.compute("IPPI_OLR")
+            ppi.ref_yr = 2002
+
+        self.opex_breakdown_corrective_opex = machine_rating * lrcCF * costlrcEscFactor * turbine_number  # in $/yr
+
+        # LLC
+        if not offshore:
+            leaseCF = 0.00108  # land based
+            costlandEscFactor = ppi.compute("IPPI_LSE")
+        else:  # TODO: transition and deep water options if applicable
+            leaseCF = 0.00108  # offshore
+            costlandEscFactor = ppi.compute("IPPI_LSE")
+
+        self.opex_breakdown_lease_opex = net_aep * leaseCF * costlandEscFactor  # in $/yr
+
+        # Other
+        self.opex_breakdown_other_opex = 0.0
+
+        # Total OPEX
+        self.avg_annual_opex = (
+            self.opex_breakdown_preventative_opex + self.opex_breakdown_corrective_opex + self.opex_breakdown_lease_opex
+        )
+
+    def compute_partials(self):
+        # dervivatives
+        self.d_corrective_d_aep = 0.0
+        self.d_corrective_d_rating = lrcCF * costlrcEscFactor * self.turbine_number
+        self.d_lease_d_aep = leaseCF * costlandEscFactor
+        self.d_lease_d_rating = 0.0
+        self.d_other_d_aep = 0.0
+        self.d_other_d_rating = 0.0
+        if not offshore:
+            self.d_preventative_d_aep = landCostFactor * costEscalator
+        else:
+            self.d_preventative_d_aep = offshoreCostFactor * costEscalator
+        self.d_preventative_d_rating = 0.0
+        self.d_opex_d_aep = (
+            self.d_preventative_d_aep + self.d_corrective_d_aep + self.d_lease_d_aep + self.d_other_d_aep
+        )
+        self.d_opex_d_rating = (
+            self.d_preventative_d_rating + self.d_corrective_d_rating + self.d_lease_d_rating + self.d_other_d_rating
+        )
+
+        self.J = np.array(
+            [
+                [self.d_preventative_d_aep, self.d_preventative_d_rating],
+                [self.d_corrective_d_aep, self.d_corrective_d_rating],
+                [self.d_lease_d_aep, self.d_lease_d_rating],
+                [self.d_other_d_aep, self.d_other_d_rating],
+                [self.d_opex_d_aep, self.d_opex_d_rating],
+            ]
+        )
+
+        return self.J
+
+
+======================================================================
+fin_csm
+======================================================================
+class fin_csm(object):
+    def __init__(
+        self,
+        fixed_charge_rate=0.12,
+        construction_finance_rate=0.0,
+        tax_rate=0.4,
+        discount_rate=0.07,
+        construction_time=1.0,
+        project_lifetime=20.0,
+    ):
+        """
+        OpenMDAO component to wrap finance model of the NREL _cost and Scaling Model (csmFinance.py)
+
+        """
+
+        super(fin_csm, self).__init__()
+
+        # Outputs
+        self.coe = 0.0  # Float(iotype='out', desc='Levelized cost of energy for the wind plant')
+        self.lcoe = 0.0  # Float(iotype='out', desc='_cost of energy - unlevelized')
+
+        # parameters
+        self.fixed_charge_rate = (
+            fixed_charge_rate  # Float(0.12, iotype = 'in', desc = 'fixed charge rate for coe calculation')
+        )
+        self.construction_finance_rate = construction_finance_rate  # Float(0.00, iotype='in', desc = 'construction financing rate applied to overnight capital costs')
+        self.tax_rate = tax_rate  # Float(0.4, iotype = 'in', desc = 'tax rate applied to operations')
+        self.discount_rate = discount_rate  # Float(0.07, iotype = 'in', desc = 'applicable project discount rate')
+        self.construction_time = (
+            construction_time  # Float(1.0, iotype = 'in', desc = 'number of years to complete project construction')
+        )
+        self.project_lifetime = (
+            project_lifetime  # Float(20.0, iotype = 'in', desc = 'project lifetime for LCOE calculation')
+        )
+
+    def compute(self, turbine_cost, turbine_number, bos_costs, avg_annual_opex, net_aep, sea_depth):
+        """
+        Executes finance model of the NREL _cost and Scaling model to determine overall plant COE and LCOE.
+        """
+
+        # Inputs
+        self.turbine_cost = turbine_cost  # Float(iotype='in', desc = 'A Wind Turbine Capital _cost')
+        self.turbine_number = turbine_number  # Int(iotype = 'in', desc = 'number of turbines at plant')
+        self.bos_costs = bos_costs  # Float(iotype='in', desc='A Wind Plant Balance of Station _cost Model')
+        self.avg_annual_opex = avg_annual_opex  # Float(iotype='in', desc='A Wind Plant Operations Expenditures Model')
+        self.net_aep = net_aep  # Float(iotype='in', desc='A Wind Plant Annual Energy Production Model', units='kW*h')
+        self.sea_depth = sea_depth
+
+        if self.sea_depth > 0.0:
+            offshore = True
+        else:
+            offshore = False
+
+        if offshore:
+            warrantyPremium = (self.turbine_cost * self.turbine_number / 1.10) * 0.15
+            icc = self.turbine_cost * self.turbine_number + warrantyPremium + self.bos_costs
+        else:
+            icc = self.turbine_cost * self.turbine_number + self.bos_costs
+
+        # compute COE and LCOE values
+        self.coe = (icc * self.fixed_charge_rate / self.net_aep) + (self.avg_annual_opex) * (
+            1 - self.tax_rate
+        ) / self.net_aep
+
+        amortFactor = (1 + 0.5 * ((1 + self.discount_rate) ** self.construction_time - 1)) * (
+            self.discount_rate / (1 - (1 + self.discount_rate) ** (-1.0 * self.project_lifetime))
+        )
+        self.lcoe = (icc * amortFactor + self.avg_annual_opex) / self.net_aep
+
+        # derivatives
+        if offshore:
+            self.d_coe_d_turbine_cost = (
+                self.turbine_number * (1 + 0.15 / 1.10) * self.fixed_charge_rate
+            ) / self.net_aep
+        else:
+            self.d_coe_d_turbine_cost = self.turbine_number * self.fixed_charge_rate / self.net_aep
+        self.d_coe_d_bos_cost = self.fixed_charge_rate / self.net_aep
+        self.d_coe_d_avg_opex = (1 - self.tax_rate) / self.net_aep
+        self.d_coe_d_net_aep = -(icc * self.fixed_charge_rate + self.avg_annual_opex * (1 - self.tax_rate)) / (
+            self.net_aep**2
+        )
+
+        if offshore:
+            self.d_lcoe_d_turbine_cost = self.turbine_number * (1 + 0.15 / 1.10) * amortFactor / self.net_aep
+        else:
+            self.d_lcoe_d_turbine_cost = self.turbine_number * amortFactor / self.net_aep
+        self.d_lcoe_d_bos_cost = amortFactor / self.net_aep
+        self.d_lcoe_d_avg_opex = 1.0 / self.net_aep
+        self.d_lcoe_d_net_aep = -(icc * amortFactor + self.avg_annual_opex) / (self.net_aep**2)
+
+    def list_deriv_vars(self):
+        inputs = ["turbine_cost", "bos_costs", "avg_annual_opex", "net_aep"]
+        outputs = ["coe", "lcoe"]
+
+        return inputs, outputs
+
+    def provideJ(self):
+        # Jacobian
+        self.J = np.array(
+            [
+                [self.d_coe_d_turbine_cost, self.d_coe_d_bos_cost, self.d_coe_d_avg_opex, self.d_coe_d_net_aep],
+                [self.d_lcoe_d_turbine_cost, self.d_lcoe_d_bos_cost, self.d_lcoe_d_avg_opex, self.d_lcoe_d_net_aep],
+            ]
+        )
+
+        return self.J
+
+
+======================================================================
+aep_csm
+======================================================================
+class aep_csm(object):
+    def __init__(self, drivetrain_type="geared"):
+        self.aero = aero_csm()
+        self.drivetrain = drivetrain_csm(drivetrain_type)
+        self.aep = aep_calc_csm()
+
+    def compute(
+        self,
+        machine_rating,
+        max_tip_speed,
+        rotor_diameter,
+        max_power_coefficient,
+        opt_tsr,
+        cut_in_wind_speed,
+        cut_out_wind_speed,
+        hub_height,
+        altitude,
+        air_density,
+        max_efficiency,
+        thrust_coefficient,
+        soiling_losses,
+        array_losses,
+        availability,
+        turbine_number,
+        shear_exponent,
+        wind_speed_50m,
+        weibull_k,
+    ):
+        self.aero.compute(
+            machine_rating,
+            max_tip_speed,
+            rotor_diameter,
+            max_power_coefficient,
+            opt_tsr,
+            cut_in_wind_speed,
+            cut_out_wind_speed,
+            hub_height,
+            altitude,
+            air_density,
+            max_efficiency,
+            thrust_coefficient,
+        )
+
+        self.drivetrain.compute(self.aero.power_curve, self.aero.rotor_torque, self.aero.rotor_thrust, machine_rating)
+
+        self.aep.compute(
+            self.drivetrain.power,
+            self.aero.wind_curve,
+            hub_height,
+            shear_exponent,
+            wind_speed_50m,
+            weibull_k,
+            machine_rating,
+            soiling_losses,
+            array_losses,
+            availability,
+            turbine_number,
+        )
+
+
