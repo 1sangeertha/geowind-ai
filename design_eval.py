@@ -4,7 +4,7 @@ import objectives as ob
 import turbine_model as tm
 import cost_model as cm
 
-D_RANGE, SP_RANGE, P_RANGE_MW = (100.0, 160.0), (180.0, 320.0), (1.5, 5.0)
+D_RANGE, SP_RANGE, P_RANGE_MW = (100.0, 160.0), (160.0, 320.0), (1.5, 5.0)
 
 
 def site_reference(af, A, k):
@@ -26,5 +26,5 @@ def evaluate_design(x, af, A, k, ref):
     rotor = bm.build_rotor(chord, twist, af, n_sector=ob.N_SECTOR_FAST)   # shape at NREL scale
     M_root, M_st = ob.flap_moments(rotor)
     defl = ob.raw_deflection(M_st, (chord / bm.CHORD_REF) ** 4) / ref["struct"]["defl"]
-    return {"aep_gwh": aep, "coe_index": coe, "mass": s ** 3 * ob.mass_index(chord),
+    return {"aep_gwh": aep, "coe_index": coe, "mass": ob.mass_index(chord), "mass_abs": s ** 3 * ob.mass_index(chord),
             "defl": defl, "rating_mw": P_kw / 1000.0, "cf": 100 * aep * 1e6 / (P_kw * 8760.0)}

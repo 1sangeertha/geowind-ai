@@ -2,3 +2,9 @@ WISDEM-master/
 __pycache__/
 *.pyc
 .vscode/
+data/uswtdb.csv
+dataset_pilot/
+dataset_pilot2/
+samples_*.csv
+eval_*.csv
+flow_test.pt
