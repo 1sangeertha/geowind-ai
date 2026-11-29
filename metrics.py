@@ -28,12 +28,12 @@ def hv2d(F, ref):
 
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--ref_dataset", default="dataset_pilot2")
+ap.add_argument("--ref_dataset", nargs="+", default=["dataset_pilot2"])
 ap.add_argument("--evaluated", required=True)
 ap.add_argument("--name", default="method")
 a = ap.parse_args()
 
-ref = pd.concat([pd.read_csv(f) for f in glob.glob(a.ref_dataset + "/ctx_*.csv")])
+ref = pd.concat([pd.read_csv(f) for d in a.ref_dataset for f in glob.glob(d + "/ctx_*.csv")])
 ev = pd.read_csv(a.evaluated)
 rows = []
 for cid, g in ev.groupby("ctx_id"):
