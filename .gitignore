@@ -8,3 +8,6 @@ dataset_pilot2/
 samples_*.csv
 eval_*.csv
 flow_test.pt
+samples_*.csv
+eval_*.csv
+*.pt
