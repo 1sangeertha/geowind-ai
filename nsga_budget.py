@@ -53,24 +53,35 @@ def run(job):
 
 
 if __name__ == "__main__":
+    import glob
+    import os
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="dataset_v1")
     ap.add_argument("--budgets", type=int, nargs="+", default=[100, 200, 400])
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+
+    run_dir = "nsga_budget_runs"
+    os.makedirs(run_dir, exist_ok=True)
     man = pd.read_csv(a.data + "/manifest.csv")
     man = man[man.split.isin(["held_out", "real_test"])]
+    done = lambda cid: all(os.path.exists(f"{run_dir}/s{a.seed}_b{b}_ctx{cid}.csv") for b in a.budgets)
     jobs = [(int(r.ctx_id), float(r.A), float(r.k), float(r.D), a.budgets, 7000 + a.seed * 100 + int(r.ctx_id))
-            for _, r in man.iterrows()]
-    acc, t0 = {b: [] for b in a.budgets}, time.time()
+            for _, r in man.iterrows() if not done(int(r.ctx_id))]
+    print(f"{len(jobs)} contexts still to run", flush=True)
+
+    t0 = time.time()
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
         futs = [ex.submit(run, j) for j in jobs]
         for n, f in enumerate(as_completed(futs), 1):
             cid, out = f.result()
             for b, d in out.items():
-                acc[b].append(d)
+                d.to_csv(f"{run_dir}/s{a.seed}_b{b}_ctx{cid}.csv", index=False)
             print(f"[{n}/{len(jobs)}] context {cid} (elapsed {time.time() - t0:.0f} s)", flush=True)
-    for b, parts in acc.items():
-        pd.concat(parts).to_csv(f"eval_nsga_b{b}_s{a.seed}.csv", index=False)
-        print(f"wrote eval_nsga_b{b}_s{a.seed}.csv")
+
+    for b in a.budgets:
+        files = sorted(glob.glob(f"{run_dir}/s{a.seed}_b{b}_ctx*.csv"))
+        pd.concat([pd.read_csv(x) for x in files]).to_csv(f"eval_nsga_b{b}_s{a.seed}.csv", index=False)
+        print(f"wrote eval_nsga_b{b}_s{a.seed}.csv from {len(files)} contexts")

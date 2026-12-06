@@ -14,7 +14,9 @@ if __name__ == "__main__":
     ap.add_argument("--splits", nargs="+", default=["held_out"])
     ap.add_argument("--n", type=int, default=50)
     ap.add_argument("--out", default="samples_flow.csv")
+    ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+    torch.manual_seed(a.seed)
 
     ck = torch.load(a.ckpt, weights_only=False)
     flow = zuko.flows.NSF(features=13, context=3, transforms=ck["transforms"], hidden_features=(ck["hidden"],) * 2)

@@ -51,6 +51,7 @@ for cid, g in ev.groupby("ctx_id"):
     igd = np.mean([np.min(np.linalg.norm(Fm - p, axis=1)) for p in norm(fr)])
     rows.append([cid, hv2d(Fm, rp) / hv_ref, 100 * g.feasible.mean(), igd, len(Fm)])
 res = pd.DataFrame(rows, columns=["ctx_id", "hv_ratio", "feasible_%", "igd", "n_nondominated"])
+res.to_csv(a.evaluated.replace("eval_", "res_"), index=False)
 print(f"\n{a.name}: per context")
 print(res.round(3).to_string(index=False))
 print(f"\n{a.name}: mean hypervolume ratio {res.hv_ratio.mean():.3f} (1.0 = as good as NSGA-II), "
