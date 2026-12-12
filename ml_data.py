@@ -1,5 +1,6 @@
 import glob
 import json
+import os
 
 import numpy as np
 import pandas as pd
@@ -19,8 +20,14 @@ def sp_bounds(D):
 def load(folder):
     df = pd.concat([pd.read_csv(f) for f in sorted(glob.glob(folder + "/ctx_*.csv"))], ignore_index=True)
     man = pd.read_csv(folder + "/manifest.csv")[["ctx_id", "split", "name"]]
-    return df.merge(man, on="ctx_id")
-
+    df = df.merge(man, on="ctx_id")
+    n = int(os.environ.get("GW_NTRAIN", "0"))
+    if n:
+        ids = sorted(df[df.split == "train"].ctx_id.unique())
+        rng = np.random.default_rng(int(os.environ.get("GW_SUBSEED", "0")))
+        keep = set(rng.choice(ids, size=min(n, len(ids)), replace=False))
+        df = df[(df.split != "train") | df.ctx_id.isin(keep)]
+    return df
 
 def to_unit(df):
     """13 design numbers scaled to [0, 1]: 12 shape numbers + specific power within its feasible range."""
@@ -38,6 +45,10 @@ def from_unit(u, D):
 
 
 def cond_matrix(df):
-    """Conditions (A, k, D) scaled to [0, 1] with the ranges used to generate the dataset."""
+    """Conditions (A, k, D) scaled to [0, 1]; GW_DROP can hide some of them (ablation)."""
     lo, hi = np.array([4.5, 1.8, 100.0]), np.array([11.5, 3.2, 160.0])
-    return (df[COND].to_numpy(float) - lo) / (hi - lo)
+    X = (df[COND].to_numpy(float) - lo) / (hi - lo)
+    for i, c in enumerate(COND):
+        if c in os.environ.get("GW_DROP", "").split(","):
+            X[:, i] = 0.5
+    return X

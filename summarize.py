@@ -22,7 +22,7 @@ for grp, g in list(df.groupby("group")) + [("all contexts", df)]:
 
 pc = df.groupby(["method", "ctx_id"])[["hv_ratio", "igd"]].mean().reset_index()
 print("\n=== paired comparisons across contexts (seed-averaged) ===")
-for a, b in (("flow", "cvae"), ("cvae", "cgauss"), ("flow", "cgauss"), ("cvae", "nsga_b400"),("cwgan", "cvae"),("cwgan", "cgauss"),("cwganbig", "cvae")):
+for a, b in (("flow", "cvae"), ("cvae", "cgauss"), ("flow", "cgauss"), ("cvae", "nsga_b400"),("cwgan", "cvae"),("cwgan", "cgauss"),("cwganbig", "cvae"),("cvae","nsga_b1600"), ("cvae","nsga_b800"), ("flow","nsga_b1600"),("cwganbig","flow")):
     x, y = pc[pc.method == a].set_index("ctx_id"), pc[pc.method == b].set_index("ctx_id")
     for col in ("hv_ratio", "igd"):
         diff = x[col] - y[col]
