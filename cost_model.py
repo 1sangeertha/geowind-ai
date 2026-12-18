@@ -26,7 +26,7 @@ def _turbine():
 
 
 def cost_breakdown(rating_kw, diameter_m, aep_gwh, year=2009, month=12, net_factor=NET_FACTOR,
-                   fixed_charge_rate=0.12):
+                   fixed_charge_rate=0.12,blade_mass_rel=1.0):
     """Land-based, one turbine. Returns costs in USD (2009-era) and COE in USD/MWh. Use RELATIVE values."""
     p = _turbine()
     hub = HUB_RATIO * diameter_m
@@ -35,6 +35,7 @@ def cost_breakdown(rating_kw, diameter_m, aep_gwh, year=2009, month=12, net_fact
     p["tower_length"] = hub
     p.run_model()
     tcc = float(np.ravel(p["turbine_cost"])[0])
+    tcc = tcc + 3.0 * float(np.ravel(p["blade_cost"])[0]) * (blade_mass_rel - 1.0)
     rna = float(np.ravel(p["rotor_mass_tcc"])[0] + np.ravel(p["nacelle_mass_tcc"])[0])
     net_kwh = aep_gwh * 1e6 * net_factor
     b = bos_csm()

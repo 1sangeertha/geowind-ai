@@ -20,7 +20,7 @@ cols = ["hv_ratio", "feasible_%", "igd"]
 def table(g, methods):
     t = g[g.method.isin(methods)].groupby(["method", "seed"])[cols].mean()
     out = t.groupby("method").agg(["mean", "std"]).round(3)
-    out["n_seeds"] = t.groupby("method").size()
+    out[("n_seeds", "")] = t.groupby("method").size()
     return out.reindex([m for m in methods if m in out.index])
 
 

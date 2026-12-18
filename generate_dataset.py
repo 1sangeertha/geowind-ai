@@ -70,11 +70,14 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", default="dataset_pilot2")
     ap.add_argument("--include_real", action="store_true")
+    ap.add_argument("--site_seed", type=int, default=42)
+    ap.add_argument("--train_frac", type=float, default=0.8)
     args = ap.parse_args()
+    print("shape-dependent blade cost:", de.SHAPE_COST, flush=True)
     os.makedirs(args.out, exist_ok=True)
 
-    u = qmc.scale(qmc.LatinHypercube(d=3, seed=42).random(args.n_contexts), [4.5, 1.8, 100.0], [11.5, 3.2, 160.0])
-    split = np.where(np.random.default_rng(42).random(args.n_contexts) < 0.8, "train", "held_out")
+    u = qmc.scale(qmc.LatinHypercube(d=3, seed=args.site_seed).random(args.n_contexts), [4.5, 1.8, 100.0], [11.5, 3.2, 160.0])
+    split = np.where(np.random.default_rng(args.site_seed).random(args.n_contexts) < args.train_frac, "train", "held_out")
     ctx = [(i + 1, float(u[i, 0]), float(u[i, 1]), float(u[i, 2]), str(split[i]), "synthetic")
            for i in range(args.n_contexts)]
     if args.include_real:
